@@ -1,7 +1,6 @@
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.core.paginator import Paginator
-from django.http import Http404
+from django.db.models import Count
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -11,65 +10,55 @@ from django.views.generic import (
 
 from .constants import PAGINATE_COUNT
 from .forms import PostForm, ProfileForm, CommentForm
+from .mixins import PostMixin, DispatchMixin
 from .models import Post, Category, Comment, User
+from .service import paginate_posts
+
+
+def filter_posts(post_list, filter_flag=True):
+    if filter_flag:
+        post_list = post_list.filter(
+            pub_date__lte=timezone.now(),
+            is_published=True,
+            category__is_published=True,
+        )
+    return post_list.prefetch_related('comments').annotate(
+        comment_count=Count('comments')
+    ).order_by(Post._meta.ordering[0])
 
 
 def index(request):
-    template_name = 'blog/index.html'
-    post_list = Post.objects.select_related(
-        'location',
-        'category',
-        'author'
-    ).filter(
-        is_published=True,
-        pub_date__lt=timezone.now(),
-        category__is_published=True
+    post_list = filter_posts(
+        Post.objects.select_related('location', 'category', 'author')
     )
-    paginator = Paginator(post_list, PAGINATE_COUNT)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
+    page_obj = paginate_posts(request, post_list)
     context = {'page_obj': page_obj}
-    return render(request, template_name, context)
+    return render(request, 'blog/index.html', context)
 
 
 def profile_view(request, username):
-    template_name = 'blog/profile.html'
     user = get_object_or_404(User, username=username)
-    posts = user.posts.all()
-    if request.user.username != username:
-        posts = posts.filter(
-            is_published=True,
-            category__is_published=True,
-            pub_date__lt=timezone.now(),
-        )
-    paginator = Paginator(posts, PAGINATE_COUNT)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
+    post_list = filter_posts(
+        user.posts.select_related('location', 'category', 'author'),
+        filter_flag=request.user.username != username
+    )
+    page_obj = paginate_posts(request, post_list)
     context = {
         'profile': user,
         'page_obj': page_obj,
     }
-    return render(request, template_name, context)
+    return render(request, 'blog/profile.html', context)
 
 
 @login_required
 def profile_update_view(request):
-    template_name = 'blog/user.html'
     user = get_object_or_404(User, username=request.user.username)
     form = ProfileForm(request.POST or None, instance=user)
     if form.is_valid():
         form.save()
         return redirect(reverse('blog:profile', args=[user.username]))
-    context = {
-        'form': form,
-        'user': user
-    }
-    return render(request, template_name, context)
-
-
-class PostMixin:
-    model = Post
-    template_name = 'blog/create.html'
+    context = {'form': form}
+    return render(request, 'blog/user.html', context)
 
 
 class PostCreateView(LoginRequiredMixin, PostMixin, CreateView):
@@ -83,14 +72,15 @@ class PostCreateView(LoginRequiredMixin, PostMixin, CreateView):
 class PostDetailView(DetailView):
     model = Post
     template_name = 'blog/detail.html'
-    paginate_by = PAGINATE_COUNT
     pk_url_kwarg = 'post_id'
 
     def get_object(self):
-        post = super().get_object()
-        post_is_published = post.is_published and post.category.is_published
-        if post.author != self.request.user and not post_is_published:
-            raise Http404()
+        post = get_object_or_404(Post, pk=self.kwargs[self.pk_url_kwarg])
+        if self.request.user != post.author:
+            post = get_object_or_404(
+                filter_posts(Post.objects),
+                pk=self.kwargs[self.pk_url_kwarg],
+            )
         return post
 
     def get_context_data(self, **kwargs):
@@ -100,23 +90,13 @@ class PostDetailView(DetailView):
         return context
 
 
-class PostUpdateView(LoginRequiredMixin, PostMixin, UpdateView):
+class PostUpdateView(DispatchMixin, PostMixin, UpdateView):
     form_class = PostForm
     pk_url_kwarg = 'post_id'
 
-    def dispatch(self, request, *args, **kwargs):
-        if self.get_object().author != self.request.user:
-            return redirect('blog:post_detail', self.kwargs[self.pk_url_kwarg])
-        return super().dispatch(request, *args, **kwargs)
 
-
-class PostDeleteView(LoginRequiredMixin, PostMixin, DeleteView):
+class PostDeleteView(DispatchMixin, PostMixin, DeleteView):
     pk_url_kwarg = 'post_id'
-
-    def dispatch(self, request, *args, **kwargs):
-        if self.get_object().author != self.request.user:
-            return redirect('blog:post_detail', self.kwargs[self.pk_url_kwarg])
-        return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -136,25 +116,21 @@ class CategoryListView(ListView):
     paginate_by = PAGINATE_COUNT
     pk_url_kwarg = 'category_slug'
 
-    def get_queryset(self):
-        category = get_object_or_404(
+    def get_category(self):
+        return get_object_or_404(
             Category,
             is_published=True,
             slug=self.kwargs[self.pk_url_kwarg]
         )
-        queryset = category.posts.filter(
-            pub_date__lte=timezone.now(),
-            is_published=True,
-        )
+
+    def get_queryset(self):
+        category = self.get_category()
+        queryset = filter_posts(category.posts)
         return queryset
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context['category'] = get_object_or_404(
-            Category,
-            is_published=True,
-            slug=self.kwargs[self.pk_url_kwarg],
-        )
+        context['category'] = self.get_category()
         return context
 
 
@@ -172,7 +148,6 @@ def add_comment(request, post_id):
 
 @login_required
 def edit_comment(request, post_id, comment_id):
-    template_name = 'blog/comment.html'
     instance = get_object_or_404(Comment, id=comment_id)
     form = CommentForm(request.POST or None, instance=instance)
     if form.is_valid() and instance.author == request.user:
@@ -181,20 +156,15 @@ def edit_comment(request, post_id, comment_id):
     context = {
         'form': form,
         'comment': instance,
-        'is_edit': True,
     }
-    return render(request, template_name, context)
+    return render(request, 'blog/comment.html', context)
 
 
 @login_required
 def delete_comment(request, post_id, comment_id):
-    template_name = 'blog/comment.html'
     instance = get_object_or_404(Comment, id=comment_id)
     if request.method == 'POST' and instance.author == request.user:
         instance.delete()
         return redirect('blog:post_detail', post_id)
-    context = {
-        'comment': instance,
-        'is_delete': True,
-    }
-    return render(request, template_name, context)
+    context = {'comment': instance}
+    return render(request, 'blog/comment.html', context)

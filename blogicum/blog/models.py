@@ -39,7 +39,7 @@ class Category(PublishedBaseModel):
         verbose_name_plural = 'Категории'
 
     def __str__(self):
-        return self.title
+        return self.title[:30]
 
 
 class Location(PublishedBaseModel):
@@ -62,14 +62,15 @@ class Post(PublishedBaseModel):
     image = models.ImageField('Фото', upload_to='post_images', blank=True)
     pub_date = models.DateTimeField(
         verbose_name='Дата и время публикации',
-        help_text=('Если установить дату и время в будущем — '
-                   'можно делать отложенные публикации.')
+        help_text=(
+            'Если установить дату и время в будущем — '
+            'можно делать отложенные публикации.'
+        )
     )
     author = models.ForeignKey(
         User,
         on_delete=models.CASCADE,
         verbose_name='Автор публикации',
-        related_name='posts'
     )
     location = models.ForeignKey(
         Location,
@@ -83,22 +84,19 @@ class Post(PublishedBaseModel):
         null=True,
         on_delete=models.SET_NULL,
         verbose_name='Категория',
-        related_name='posts'
     )
 
     class Meta:
+        default_related_name = 'posts'
         verbose_name = 'публикация'
         verbose_name_plural = 'Публикации'
         ordering = ('-pub_date',)
 
+    def __str__(self):
+        return self.title[:30]
+
     def get_absolute_url(self):
         return reverse('blog:profile', args=[self.author])
-
-    def comment_count(self):
-        return self.comments.count()
-
-    def __str__(self):
-        return self.title
 
 
 class Comment(models.Model):
@@ -111,7 +109,7 @@ class Comment(models.Model):
         User,
         on_delete=models.CASCADE,
         verbose_name='Автор публикации',
-        related_name='author'
+        related_name='authors'
     )
     post = models.ForeignKey(
         Post,
@@ -126,4 +124,6 @@ class Comment(models.Model):
         ordering = ('created_at',)
 
     def __str__(self):
-        return self.title
+        return f"""
+               {self.author} прокомментировал {self.post.title} - {self.text}
+               """
