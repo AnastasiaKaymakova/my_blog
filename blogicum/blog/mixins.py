@@ -1,4 +1,3 @@
-from django.contrib.auth.mixins import LoginRequiredMixin
 from django.shortcuts import redirect
 
 from .models import Post
@@ -9,7 +8,7 @@ class PostMixin:
     template_name = 'blog/create.html'
 
 
-class DispatchMixin(LoginRequiredMixin):
+class DispatchMixin():
     def dispatch(self, request, *args, **kwargs):
         if self.get_object().author != request.user:
             return redirect(

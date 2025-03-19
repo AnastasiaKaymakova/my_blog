@@ -1,36 +1,20 @@
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db.models import Count
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils import timezone
 from django.views.generic import (
     CreateView, DeleteView, DetailView, ListView, UpdateView
 )
 
 from .constants import PAGINATE_COUNT
 from .forms import PostForm, ProfileForm, CommentForm
-from .mixins import PostMixin, DispatchMixin
-from .models import Post, Category, Comment, User
-from .service import paginate_posts
-
-
-def filter_posts(post_list, filter_flag=True):
-    if filter_flag:
-        post_list = post_list.filter(
-            pub_date__lte=timezone.now(),
-            is_published=True,
-            category__is_published=True,
-        )
-    return post_list.prefetch_related('comments').annotate(
-        comment_count=Count('comments')
-    ).order_by(Post._meta.ordering[0])
+from .mixins import DispatchMixin, PostMixin
+from .models import Category, Comment, Post, User
+from .service import filter_posts, paginate_posts
 
 
 def index(request):
-    post_list = filter_posts(
-        Post.objects.select_related('location', 'category', 'author')
-    )
+    post_list = filter_posts(Post.objects.all())
     page_obj = paginate_posts(request, post_list)
     context = {'page_obj': page_obj}
     return render(request, 'blog/index.html', context)
@@ -39,7 +23,7 @@ def index(request):
 def profile_view(request, username):
     user = get_object_or_404(User, username=username)
     post_list = filter_posts(
-        user.posts.select_related('location', 'category', 'author'),
+        user.posts.all(),
         filter_flag=request.user.username != username
     )
     page_obj = paginate_posts(request, post_list)
@@ -75,12 +59,9 @@ class PostDetailView(DetailView):
     pk_url_kwarg = 'post_id'
 
     def get_object(self):
-        post = get_object_or_404(Post, pk=self.kwargs[self.pk_url_kwarg])
+        post = super().get_object()
         if self.request.user != post.author:
-            post = get_object_or_404(
-                filter_posts(Post.objects),
-                pk=self.kwargs[self.pk_url_kwarg],
-            )
+            post = get_object_or_404(filter_posts(Post.objects), pk=post.pk)
         return post
 
     def get_context_data(self, **kwargs):
@@ -90,12 +71,12 @@ class PostDetailView(DetailView):
         return context
 
 
-class PostUpdateView(DispatchMixin, PostMixin, UpdateView):
+class PostUpdateView(LoginRequiredMixin, DispatchMixin, PostMixin, UpdateView):
     form_class = PostForm
     pk_url_kwarg = 'post_id'
 
 
-class PostDeleteView(DispatchMixin, PostMixin, DeleteView):
+class PostDeleteView(LoginRequiredMixin, DispatchMixin, PostMixin, DeleteView):
     pk_url_kwarg = 'post_id'
 
     def get_context_data(self, **kwargs):

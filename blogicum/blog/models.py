@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.db import models
 from django.urls import reverse
 
-from blog.constants import MAX_LENGTH
+from blog.constants import MAX_LENGTH, TITLE_LENGTH
 
 User = get_user_model()
 
@@ -39,7 +39,7 @@ class Category(PublishedBaseModel):
         verbose_name_plural = 'Категории'
 
     def __str__(self):
-        return self.title[:30]
+        return self.title[:TITLE_LENGTH]
 
 
 class Location(PublishedBaseModel):
@@ -93,7 +93,7 @@ class Post(PublishedBaseModel):
         ordering = ('-pub_date',)
 
     def __str__(self):
-        return self.title[:30]
+        return self.title[:TITLE_LENGTH]
 
     def get_absolute_url(self):
         return reverse('blog:profile', args=[self.author])
@@ -109,21 +109,20 @@ class Comment(models.Model):
         User,
         on_delete=models.CASCADE,
         verbose_name='Автор публикации',
-        related_name='authors'
     )
     post = models.ForeignKey(
         Post,
         on_delete=models.CASCADE,
         verbose_name='Публикация',
-        related_name='comments'
     )
 
     class Meta:
+        default_related_name = 'comments'
         verbose_name = 'комментарий'
         verbose_name_plural = 'Комментарии'
         ordering = ('created_at',)
 
     def __str__(self):
         return f"""
-               {self.author} прокомментировал {self.post.title} - {self.text}
+               {self.author} прокомментировал {self.post} - {self.text}
                """
